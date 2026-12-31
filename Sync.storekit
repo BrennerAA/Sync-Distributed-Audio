@@ -1,0 +1,20 @@
+{
+  "identifier": "E3B22A31",
+  "nonRenewingSubscriptions": [],
+  "products": [{
+    "displayPrice": "4.99",
+    "familyShareable": false,
+    "internalID": "6523423194",
+    "localizations": [{
+      "description": "Adjust bass and unlock colour themes.",
+      "displayName": "Sync Pro",
+      "locale": "en_US"
+    }],
+    "productID": "ie.syncaudio.sync.pro",
+    "referenceName": "Sync Pro",
+    "type": "NonConsumable"
+  }],
+  "settings": {"_locale":"en_US","_storefront":"IRL","_failTransactionsEnabled":false},
+  "subscriptionGroups": [],
+  "version": {"major": 3, "minor": 0}
+}

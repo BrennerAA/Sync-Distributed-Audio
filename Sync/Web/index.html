@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c0e">
+  <title>Sync — More phones. More sound.</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><svg viewBox="0 0 42 36" aria-hidden="true"><path d="M5 15v7m8-14v20m8-24v28m8-22v16m8-12v7" transform="translate(4 0) skewX(-12)" stroke="currentColor" stroke-width="5.6" stroke-linecap="round"/></svg>Sync</div>
+    <div class="row">
+      <button id="pro" class="pill" hidden><i data-icon="gem"></i>Pro</button>
+      <button class="circle" aria-label="Help" id="help"><i data-icon="help"></i></button>
+      <button class="pill danger" id="leave" hidden>Leave</button>
+    </div>
+  </header>
+  <main>
+    <section id="home">
+      <div id="hero" aria-hidden="true">
+        <canvas id="ring" width="1250" height="1000"></canvas>
+        <span class="orb first"><i data-icon="phone"></i></span>
+        <span class="orb second"><i data-icon="music"></i></span>
+        <span class="orb third"><i data-icon="volume"></i></span>
+      </div>
+      <div class="intro">
+        <h1>More phones.<br><em>More sound.</em></h1>
+        <p id="tagline">Turn nearby phones into one big speaker.</p>
+        <div class="actions">
+          <button class="primary" id="create" hidden><i data-icon="plus"></i>Start a party</button>
+          <button class="secondary" id="join"><i data-icon="qr"></i>Join a party</button>
+        </div>
+        <div class="footnote"><i data-icon="wifi"></i>Works over Wi-Fi or a hotspot</div>
+      </div>
+    </section>
+    <section id="room" hidden>
+      <div class="player">
+        <div id="art"><canvas id="cover" width="750" height="750"></canvas><div class="coverBrand">SYNC <span>✳</span></div></div>
+        <div class="space track">
+          <div class="truncate"><h2 id="title"></h2><p id="artist"></p></div>
+          <button class="circle" id="library" aria-label="Choose audio"><i data-icon="library"></i></button>
+        </div>
+        <input aria-label="Seek" id="seek" type="range" min="0" max="1" step=".01" value="0">
+        <div class="space times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+        <div id="transport" class="row">
+          <button id="back" class="bare" aria-label="Restart"><i data-icon="back"></i></button>
+          <button id="play" class="primary" aria-label="Play"><i data-icon="play"></i></button>
+          <button id="next" class="bare" aria-label="Next demo"><i data-icon="next"></i></button>
+        </div>
+        <div id="guestNote" class="footnote">The host controls playback</div>
+        <button id="resume" class="primary" hidden>Enable speaker</button>
+        <button id="restartSpeaker" class="bare text" hidden>No sound? Restart speaker</button>
+        <p id="status" role="status"></p>
+      </div>
+      <div class="details">
+        <div class="space"><h2>Speakers <span id="count"></span></h2>
+          <button id="invite" class="pill"><i data-icon="qr"></i>Invite</button></div>
+        <div id="people" class="panel"></div>
+        <div class="panel mix">
+          <div class="space"><strong>This speaker</strong><button class="bare" id="settings"><i data-icon="sliders"></i>Tune</button></div>
+          <div class="row"><button id="mute" class="bare" aria-label="Mute"><i data-icon="volume"></i></button><input id="volume" aria-label="Local volume" type="range" min="0" max="100" value="75"><span id="level">75%</span></div>
+        </div>
+        <div class="footnote"><i data-icon="sun"></i>Keep Sync open and your screen awake</div>
+      </div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="heading">
+    <div class="space"><h2 id="heading"></h2><button class="circle" id="close" aria-label="Close"><i data-icon="close"></i></button></div>
+    <div id="content"></div>
+  </dialog>
+  <div id="toast" role="alert" hidden></div>
+</body>
+</html>
