@@ -39,6 +39,28 @@ with sync_playwright() as pw:
             }
             errors[channel] = max
         }
+        const roles=['Left','Right','Center','Sub','Rear L','Rear R']
+        for (const [index,role] of roles.entries()) {
+            const ctx=new OfflineAudioContext(2,48000,48000)
+            const src=ctx.createBufferSource()
+            src.buffer=ctx.createBuffer(6,48000,48000)
+            roles.forEach((_,i)=>src.buffer.getChannelData(i).fill((i+1)/8))
+            const speaker=new Speaker()
+            speaker.ctx=ctx
+            speaker.eq=ctx.createGain()
+            speaker.eq.connect(ctx.destination)
+            speaker.buffer=src.buffer
+            speaker.channel=role
+            speaker.route()
+            src.connect(speaker.input)
+            src.start()
+            const result=await ctx.startRendering()
+            let max=0
+            for (let i=0;i<2;i++) result.getChannelData(i).forEach(v=>{
+                max=Math.max(max,Math.abs(v-(index+1)/8))
+            })
+            errors['5.1 '+role]=max
+        }
         return errors
     }""", Path('Sync/Web/sound.js').read_text())
     browser.close()

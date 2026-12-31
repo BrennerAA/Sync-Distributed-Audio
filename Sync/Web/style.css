@@ -144,3 +144,10 @@ input:not([type=range]),select {background:#0d0e10;border:1px solid var(--line);
   .footnote {margin-top:16px}
   header {padding-block:12px}
 }
+
+#movie,#provider {width:100%;border:0;border-radius:16px;background:black}
+#movie {max-height:50vh}
+#movieControls,#stopLive,#services,#shareTab,#chooseMovie {margin:10px 0}
+#channel {display:grid;grid-template-columns:repeat(3,1fr)}
+#channel button:first-child {grid-column:1/-1}
+#providerLink {width:100%;padding:12px;border-radius:12px;margin:12px 0}

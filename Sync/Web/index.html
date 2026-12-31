@@ -38,6 +38,12 @@
     </section>
     <section id="room" hidden>
       <div class="player">
+        <video id="movie" muted playsinline hidden></video>
+        <div id="movieControls" hidden>
+          <input type="range" id="movieSeek" aria-label="Movie position" step=".1" value="0">
+          <button id="moviePlay" class="secondary">Play movie</button>
+        </div>
+        <button id="stopLive" class="secondary" hidden>Stop sharing</button>
         <div id="art"><canvas id="cover" width="750" height="750"></canvas><div class="coverBrand">SYNC <span>✳</span></div></div>
         <div class="space track">
           <div class="truncate"><h2 id="title"></h2><p id="artist"></p></div>

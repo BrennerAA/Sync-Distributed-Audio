@@ -1,3 +1,5 @@
+import {capture,listen} from './live.js'
+let broadcast
 import {Speaker} from './sound.js'
 import {icon,paintRing,cover} from './art.js'
 
@@ -8,7 +10,7 @@ const hostKey = invite.get('host')
 const joining = invite.get('join')
 const native = window.webkit?.messageHandlers?.store
 const speaker = new Speaker()
-const demos = {tide:'High Tide',nova:'Afterglow',click:'Timing check'}
+const demos = {tide:'High Tide',nova:'Afterglow',click:'Timing check',surround:'5.1 speaker check'}
 const themes = {Lime:['192,250,98',82],Ice:['130,215,255',198],Rose:['255,156,190',340]}
 let session, state, loaded, loading, failed, busy=false, offline=false, seeking=false
 let pro=false, price, preview=false, theme='Lime', toastTimer, lastVolume=75, qrURL, wake
@@ -36,6 +38,7 @@ function modal(title,html) {
 function close() { $('modal').close() }
 $('close').onclick=close
 $('modal').onclose=()=>{
+  $('provider')?.remove()
   if (qrURL) URL.revokeObjectURL(qrURL)
   $('toast').hidden=true
 }
@@ -137,7 +140,14 @@ $('join').onclick=()=>{
     } catch {toast('Paste the complete link from the host’s Invite screen.')}
   }
 }
+function stopCapture() {
+  broadcast?.stop()
+  broadcast=null
+  $('movieControls').hidden=true
+  $('art').hidden=false
+}
 function reset() {
+  stopCapture()
   if (hostKey) resumeLabel(false)
   session=state=loaded=loading=failed=null
   busy=offline=seeking=false
@@ -175,11 +185,43 @@ function accept(update) {
   if (!session || state && update.version<=state.version) return
   const previous=state
   state=update
+  const cal=state.calibration
+  if (cal && cal.at!==previous?.calibration?.at && speaker.ctx?.state==='running') {
+    for (let round=0;round<2;round++) {
+      const time=cal.at+(round*cal.count+cal.slot)*700
+      const ctx=speaker.ctx, start=speaker.audible()+(time-speaker.now())/1000
+      if (start<ctx.currentTime) continue
+      const tone=ctx.createOscillator(), gain=ctx.createGain()
+      tone.frequency.value=1500
+      gain.gain.setValueAtTime(0,start)
+      gain.gain.linearRampToValueAtTime(.12,start+.005)
+      gain.gain.linearRampToValueAtTime(0,start+.105)
+      tone.connect(gain).connect(speaker.gain)
+      speaker.sources.add(tone)
+      tone.onended=()=>speaker.sources.delete(tone)
+      tone.start(start)
+      tone.stop(start+.11)
+    }
+  }
+  if (cal && state.correction!==undefined &&
+      (cal.at!==previous?.calibration?.at || previous.correction===undefined)) {
+    speaker.shift=state.correction
+    if ($('shift')) {
+      $('shift').value=speaker.shift
+      $('shift').oninput()
+    }
+    toast('Timing adjusted to '+speaker.shift+' ms')
+  }
   const changed=previous?.track!==state.track
   if (changed) {
+    stopCapture()
+    const live=state.demo==='live'
+    $('stopLive').hidden=!live||!session.host
+    $('seek').hidden=$('elapsed').parentElement.hidden=live
+    $('transport').hidden=live||!session.host
     $('title').textContent=state.title
-    $('artist').textContent=state.demo==='click'?'Calibration · 120 BPM':state.demo?'Sync Originals':'Local audio'
-    cover($('cover'),state.demo)
+    $('artist').textContent=live?'Live audio':state.demo==='surround'?'L · R · Center · Sub · Rear L · Rear R':state.demo==='click'?'Calibration · 120 BPM':state.demo?'Sync Originals':'Local audio'
+    cover($('cover'),live?'':state.demo)
     loadTrack(session,state.track)
   } else if (loaded===state.track && (state.at!==previous.at||state.playing!==previous.playing)) {
     speaker.schedule(state)
@@ -206,15 +248,27 @@ async function loadTrack(s,track) {
   loaded=failed=null
   loading=track
   try {
+    if (state.demo==='live') {
+      speaker.switchPlayer(false)
+      speaker.route()
+      if (!s.host) accept(await api('ready',{track},s.key))
+      if (!active(s)||state.track!==track) return
+      loaded=track
+      loading=null
+      listen(speaker,track,request,()=>active(s)&&loaded===track)
+      return
+    }
     const file=await (await request('/audio',{headers:{'X-Track':track}},s.key)).blob()
     const buffer=await speaker.ctx.decodeAudioData(await file.arrayBuffer())
     if (!active(s)||loading!==track) return
+    if (state.demo==='surround' && buffer.numberOfChannels!==6) throw Error('Downmix')
     const update=await api('ready',{track,duration:buffer.duration},s.key)
     if (!active(s)||loading!==track) return
     accept(update)
     if (state.track!==track) return
     if (s.host && !native) speaker.setFile(file)
     speaker.buffer=buffer
+    speaker.route()
     loaded=track
     loading=null
     if (state.playing) speaker.schedule(state)
@@ -222,7 +276,7 @@ async function loadTrack(s,track) {
     if (!active(s)||loading!==track) return
     loading=null
     failed=track
-    toast('Couldn’t load the track. Retry or choose a compatible file.')
+    toast(state.demo==='surround'?'This browser could not decode six channels. Try Chrome.':'Couldn’t load the track. Retry or choose a compatible file.')
   }
 }
 function refresh() {
@@ -299,6 +353,11 @@ $('next').onclick=()=>control('demo',{demo:state.demo==='tide'?'nova':'tide'})
 $('library').onclick=()=>{
   modal('Choose audio',`
     <div id="tracks"></div>
+    ${!native?`<button class="secondary" id="chooseMovie">Play a local movie</button>
+    <input hidden id="movieFile" type="file" accept="video/*">
+    ${navigator.mediaDevices?.getDisplayMedia?'<button class="secondary" id="shareTab">Share live audio</button>':''}
+    <p>Share only audio you have permission to send. Choose a separate tab with audio enabled. Only sound goes to guests.</p>
+    <button class="secondary" id="services">Spotify or Apple Music · host only</button>`:''}
     <input hidden type="file" id="file" accept="audio/*,.m4a,.mp3,.wav">
     <button id="upload" class="secondary"><i>${icon('upload')}</i>Choose a local file</button>
     <p>Up to 25 MB and 10 minutes. Use audio you have permission to share. Each speaker receives a copy over the local network.</p>`)
@@ -306,10 +365,16 @@ $('library').onclick=()=>{
     const b=document.createElement('button')
     b.className='song'
     b.innerHTML='<canvas width="128" height="128"></canvas><span>'+title+'<small>'+
-      (demo==='click'?'Calibration pulse':'Sync Originals')+'</small></span>'+(state.demo===demo?'<i>'+icon('check')+'</i>':'')
+      (demo==='surround'?'One tone per channel':demo==='click'?'Calibration pulse':'Sync Originals')+'</small></span>'+(state.demo===demo?'<i>'+icon('check')+'</i>':'')
     cover(b.firstChild,demo)
     b.onclick=()=>{close();control('demo',{demo})}
     $('tracks').append(b)
+  }
+  if (!native) {
+    $('services').onclick=services
+    $('chooseMovie').onclick=()=>$('movieFile').click()
+    $('movieFile').onchange=e=>{if(e.target.files[0]) startLive(e.target.files[0])}
+    if ($('shareTab')) $('shareTab').onclick=()=>startLive()
   }
   $('upload').onclick=()=>$('file').click()
   $('file').onchange=async e=>{
@@ -410,11 +475,15 @@ function tune() {
     <p>Changes only this Mac. The alternate player bypasses channel and bass effects.</p>`:''}
     <button id="testSpeaker" class="secondary">Play a quiet test tone</button>
     <p id="signal"></p>
+    <label>Speaker position</label><p>${speaker.buffer?.numberOfChannels===6?'Discrete 5.1 · Sub plays the LFE channel':speaker.buffer?.numberOfChannels===1?'Mono · all positions play the same sound':'Stereo · Center blends both sides, Sub filters bass and rears play differences. Matching sides give silent rears.'}</p>
     <label>Channel</label><div class="segments" id="channel"></div>
     <label for="shift" class="space">Timing <em id="shiftValue"></em></label>
     <input id="shift" type="range" min="-250" max="250" step="5" value="${speaker.shift}">
     <div class="space rangeLabels"><span>Earlier</span><span>Later</span></div>
     <p>Hearing this speaker lag? Move it earlier. Use the Timing check track to line up the clicks.</p>
+    ${session.host&&!native&&navigator.mediaDevices?.getUserMedia?`
+    <button id="calibrate" class="secondary">Auto-calibrate speakers</button>
+    <p>Pause playback and unmute all speakers. The Mac microphone listens for two rounds of quiet beeps. Audio stays on this device. Successful calibration replaces manual timing.</p>`:''}
     <button id="synchronize" class="secondary">Re-sync now</button>
     <button id="zero" class="bare text">Reset timing</button>
     ${pro?'<div id="effects"></div>':hostKey?'<button class="secondary" id="extras">Explore Sync Pro</button>':''}`)
@@ -443,8 +512,9 @@ function tune() {
     if (loaded && state.playing) speaker.schedule(state)
   }
   $('zero').onclick=()=>{shift.value=0;shift.oninput();shift.onchange()}
+  if ($('calibrate')) $('calibrate').onclick=calibrate
   $('synchronize').onclick=()=>resync().then(()=>toast('Clock refreshed')).catch(()=>toast('Couldn’t reach the host.'))
-  segments('channel',['Both','Left','Right'],speaker.channel,name=>{speaker.channel=name;speaker.route()})
+  segments('channel',['Both','Left','Right','Center','Sub','Rear L','Rear R'],speaker.channel,name=>{speaker.channel=name;speaker.route()})
   if(pro) effects()
   else if(hostKey) $('extras').onclick=showPro
 }
@@ -496,3 +566,124 @@ window.storeUpdate=data=>{
   if(data.message) toast(data.message)
 }
 native?.postMessage({action:'refresh'})
+
+$('stopLive').onclick=()=>{
+  stopCapture()
+  control('demo',{demo:'tide'})
+}
+window.addEventListener('pagehide',stopCapture)
+async function startLive(file) {
+  const s=session
+  if (broadcast || state.demo==='live') return toast('Stop sharing before starting another live source.')
+  close()
+  let source
+  try {
+    source=await capture(file,speaker,request,()=>{
+      if (broadcast===source) $('stopLive').click()
+    })
+    if (!active(s)) return source.stop()
+    const update=await api('live',{name:file?.name||'Live audio'},s.key)
+    if (!active(s)) return source.stop()
+    accept(update)
+    if (state.track!==update.track) return source.stop()
+    broadcast=source
+    source.start(update.track)
+    $('movieControls').hidden=!file
+    $('art').hidden=!!file
+  } catch(e) {
+    source?.stop()
+    toast(e.message)
+  }
+}
+function services() {
+  if (state.demo==='live'||state.playing) return toast('Pause the party or stop sharing first.')
+  modal('Listen on this Mac',`
+    <p>Paste a Spotify or Apple Music share link. The official player runs here only and may offer a preview. Closing this window stops it. No service audio goes to speakers.</p>
+    <input id="providerLink" type="url" aria-label="Music link" placeholder="Paste a song, album or playlist link">
+    <button id="openProvider" class="primary">Load player</button>
+    <p>Loading connects this browser to the selected music service.</p>`)
+  $('openProvider').onclick=()=>{
+    try {
+      const url=new URL($('providerLink').value)
+      const path=url.pathname.replace(/^\/intl-[a-z]+\//,'/')
+      let src
+      if (url.hostname==='open.spotify.com' && /^\/(album|track|playlist)\/[a-zA-Z0-9]+$/.test(path))
+        src='https://open.spotify.com/embed'+path
+      if (url.hostname==='music.apple.com' && /^\/[a-z]{2}\/(album|song|playlist)\//.test(path))
+        src='https://embed.music.apple.com'+path+(url.searchParams.has('i')?'?i='+encodeURIComponent(url.searchParams.get('i')):'')
+      if (!src || url.protocol!=='https:') throw Error()
+      $('provider')?.remove()
+      const frame=document.createElement('iframe')
+      frame.src=src
+      frame.id='provider'
+      frame.title='Official music player'
+      frame.height=352
+      frame.allow='autoplay; encrypted-media; fullscreen'
+      $('content').append(frame)
+    } catch {toast('Use a full https link from open.spotify.com or music.apple.com.')}
+  }
+}
+
+// Compare pulse arrivals at a single microphone, cancelling the common input latency.
+async function calibrate() {
+  const button=$('calibrate'), s=session
+  if (state.playing || state.demo==='live') return toast('Pause music or stop sharing first.')
+  button.disabled=true
+  button.textContent='Listening…'
+  let mic
+  try {
+    mic=await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false,noiseSuppression:false,autoGainControl:false
+    }})
+    const current=()=>active(s)&&$('modal').open&&button===$('calibrate')
+    if (!current()) return
+    const ctx=speaker.ctx, analyzer=ctx.createAnalyser()
+    analyzer.fftSize=1024
+    analyzer.smoothingTimeConstant=0
+    ctx.createMediaStreamSource(mic).connect(analyzer)
+    const bins=new Float32Array(analyzer.frequencyBinCount)
+    const bin=Math.round(1500*analyzer.fftSize/ctx.sampleRate)
+    const level=()=>{
+      analyzer.getFloatFrequencyData(bins)
+      return Math.max(...bins.slice(bin-1,bin+2))
+    }
+    let floor=-72
+    for (let i=0;i<30;i++) {
+      floor=Math.max(floor,level())
+      await wait(10)
+    }
+    if (!current()) return
+    const update=await api('calibrate',{},s.key)
+    if (!current()) return
+    accept(update)
+    const {at,count}=update.calibration
+    const arrivals=[]
+    for (let i=0;i<count*2;i++) {
+      const scheduled=at+i*700
+      while (speaker.now()<scheduled+430) {
+        if (!current() || state.calibration?.at!==at) return
+        const delta=speaker.now()-scheduled
+        if (delta>=-100 && level()>floor+12) {
+          arrivals.push(delta)
+          break
+        }
+        await wait(6)
+      }
+      if (arrivals.length!==i+1) throw Error('Missed a beep. Check volumes and retry in a quiet room.')
+    }
+    const values=arrivals.slice(0,count).map((first,i)=>{
+      const second=arrivals[i+count]
+      if (Math.abs(first-second)>35) throw Error('Inconsistent beeps. Try again in a quiet room.')
+      const correction=(arrivals[0]+arrivals[count]-first-second)/2
+      if (Math.abs(correction)>250) throw Error('Delay exceeds the timing range.')
+      return 5*Math.round(correction/5)
+    })
+    const result=await api('adjust',{at,values},s.key)
+    if (active(s)) accept(result)
+  } catch(e) {toast(e.message)}
+  finally {
+    mic?.getTracks().forEach(t=>t.stop())
+    button.disabled=false
+    button.textContent='Auto-calibrate speakers'
+  }
+}

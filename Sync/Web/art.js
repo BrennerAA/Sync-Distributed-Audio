@@ -64,6 +64,7 @@ export function cover(canvas,key) {
   const colors={
     tide:['#085786','#36e4d7','#dcfd9e','#103c65'],
     nova:['#5c195d','#ff845a','#ffdfab','#401d67'],
+    surround:['#24183e','#725ce5','#aefdab','#0f1140'],
     click:['#272a24','#97e343','#efffc6','#141715'],
     '':['#28218a','#c180fa','#ffddda','#381969']
   }[key]

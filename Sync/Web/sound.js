@@ -112,12 +112,38 @@ export class Speaker {
     this.input ??= c.createGain()
     this.input.disconnect()
     this.split?.disconnect()
-    if (this.channel === 'Both') this.input.connect(this.eq)
-    else {
-      this.split = c.createChannelSplitter(2)
-      this.input.connect(this.split)
-      this.split.connect(this.eq, this.channel === 'Left' ? 0 : 1)
+    for (const node of this.matrix || []) node.disconnect()
+    this.matrix = []
+    const count = this.buffer?.numberOfChannels || 2
+    if (this.channel === 'Both' || count === 1) {
+      this.input.connect(this.eq)
+      return
     }
+    const roles = ['Left','Right','Center','Sub','Rear L','Rear R']
+    const index = roles.indexOf(this.channel)
+    this.split = c.createChannelSplitter(count)
+    this.input.connect(this.split)
+    if (count === 6 || index < 2) {
+      this.split.connect(this.eq,index)
+      return
+    }
+    // Stereo matrix. Common content feeds center, differences feed the rears.
+    const weights = [[.5,.5],[.5,.5],[.5,-.5],[-.5,.5]][index-2]
+    let target = this.eq
+    if (index === 3) {
+      target = c.createBiquadFilter()
+      target.type = 'lowpass'
+      target.frequency.value = 120
+      target.connect(this.eq)
+      this.matrix.push(target)
+    }
+    weights.forEach((value,i)=>{
+      const gain = c.createGain()
+      gain.gain.value = value
+      this.split.connect(gain,i)
+      gain.connect(target)
+      this.matrix.push(gain)
+    })
   }
   async measure(count=7) {
     const epoch = ++this.generation

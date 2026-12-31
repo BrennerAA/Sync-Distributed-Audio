@@ -46,6 +46,12 @@ final class Party {
     private var demo = "tide"
     private var title = "High Tide"
     private var audio = Data()
+    // Bounded, timestamped PCM history for live listeners. Never retain video.
+    private var packets = [(seq:Int, data:Data)]()
+    private var calibrationAt = 0.0
+    private var calibrationIDs = [String]()
+    private var corrections = [Double]()
+    private var lastPacket = 0.0
     private var duration = 0.0
     private var playing = false
     private var at = 0.0
@@ -66,6 +72,10 @@ final class Party {
         }
         var state: JSON = ["version":version,"members":people,"track":track,"demo":demo,
                            "title":title,"playing":playing,"at":at,"offset":offset,"duration":duration]
+        if let slot = calibrationIDs.firstIndex(of:id) {
+            state["calibration"] = ["at":calibrationAt,"slot":slot,"count":calibrationIDs.count] as JSON
+            if corrections.indices.contains(slot) { state["correction"] = corrections[slot] }
+        }
         if id == secret { state["links"] = links }
         return .json(state)
     }
@@ -78,6 +88,7 @@ final class Party {
     private func end() {
         code = ""
         guests.removeAll()
+        packets.removeAll()
         audio = Data()
         playing = false
         changed()
@@ -85,6 +96,10 @@ final class Party {
     func tick() {
         let now = milliseconds()
         if !code.isEmpty && now-host.lastSeen > 90000 { end() }
+        if demo == "live" && !code.isEmpty && now-lastPacket > 15000 {
+            select("High Tide","tide",0)
+            changed()
+        }
         let count = guests.count
         guests = guests.filter { now-$0.value.lastSeen < 18000 }
         if playing && now >= at + (duration-offset)*1000 {
@@ -98,6 +113,9 @@ final class Party {
         }
     }
     private func select(_ name:String, _ source:String, _ length:Double) {
+        packets.removeAll()
+        calibrationIDs.removeAll()
+        corrections.removeAll()
         title = name
         demo = source
         track = UUID().uuidString
@@ -116,7 +134,7 @@ final class Party {
         let denied = Response.error(403,"Only the host can do that.")
         let missing = Response.error(410,"Party unavailable. Scan a new invite from the host.")
         let assets = ["/":"text/html; charset=utf-8","/app.js":"text/javascript","/style.css":"text/css",
-                      "/sound.js":"text/javascript","/art.js":"text/javascript","/icon.png":"image/png"]
+                      "/live.js":"text/javascript","/pcm.js":"text/javascript","/sound.js":"text/javascript","/art.js":"text/javascript","/icon.png":"image/png"]
         if let type = assets[req.path], let bytes = try? Data(contentsOf:web.appendingPathComponent(req.path == "/" ? "index.html" : String(req.path.dropFirst()))) {
             return reply(Response(type:type,bytes:bytes))
         }
@@ -142,11 +160,27 @@ final class Party {
         }
         guard req.local || guests[id] != nil else { return reply(missing) }
         if req.local { host.lastSeen = milliseconds() } else { guests[id]?.lastSeen = milliseconds() }
+        if req.path == "/packet" || req.path == "/stream" {
+            guard demo == "live", req.headers["x-track"] == track,
+                  let seq = Int(req.headers["x-sequence"] ?? "") else { return reply(invalid) }
+            if req.path == "/packet" {
+                guard req.local else { return reply(denied) }
+                guard req.body.count == 16+4096*4, seq > (packets.last?.seq ?? -1) else { return reply(invalid) }
+                lastPacket = milliseconds()
+                packets.append((seq,req.body))
+                if packets.count > 16 { packets.removeFirst() }
+                return reply(.json([:]))
+            }
+            var bytes = Data()
+            for item in packets where item.seq > seq { bytes.append(item.data) }
+            return reply(Response(type:"application/octet-stream",bytes:bytes))
+        }
         if req.path == "/audio" {
             guard req.headers["x-track"] == track else { return reply(.error(409,"The track changed.")) }
             if demo.isEmpty { return reply(Response(type:"application/octet-stream",bytes:audio)) }
-            guard let data = try? Data(contentsOf:web.appendingPathComponent(demo+".m4a")) else { return reply(invalid) }
-            return reply(Response(type:"audio/mp4",bytes:data))
+            let wave = demo == "surround"
+            guard let data = try? Data(contentsOf:web.appendingPathComponent(demo+(wave ? ".wav" : ".m4a"))) else { return reply(invalid) }
+            return reply(Response(type:wave ? "audio/wav" : "audio/mp4",bytes:data))
         }
         if req.path == "/qr" && req.local, let link = req.headers["x-link"], links.contains(link),
            let filter = CIFilter(name:"CIQRCodeGenerator", parameters:["inputMessage":Data(link.utf8),"inputCorrectionLevel":"M"]),
@@ -184,12 +218,30 @@ final class Party {
         default:
             guard req.local else { return reply(denied) }
             switch action {
+            case "calibrate":
+                guard !playing, demo != "live", host.ready, guests.count < 8,
+                      !guests.isEmpty, guests.values.allSatisfy({$0.ready}) else {
+                    return reply(.error(400,"Pause playback and connect 2–8 ready speakers."))
+                }
+                calibrationIDs = [secret] + guests.keys.sorted()
+                calibrationAt = milliseconds()+1250
+                corrections.removeAll()
+            case "adjust":
+                guard args["at"] as? Double == calibrationAt,
+                      let values = args["values"] as? [Double], values.count == calibrationIDs.count,
+                      values.allSatisfy({abs($0)<=250}), !playing else { return reply(invalid) }
+                corrections = values
+            case "live":
+                select(name.isEmpty ? "Live audio" : name,"live",0)
+                lastPacket = milliseconds()
+                host.ready = true
             case "demo":
-                let names = ["tide":"High Tide","nova":"Afterglow","click":"Timing check"]
+                let names = ["tide":"High Tide","nova":"Afterglow","click":"Timing check","surround":"5.1 speaker check"]
                 guard let key = args["demo"] as? String,let label = names[key] else { return reply(invalid) }
                 select(label,key,0)
             case "transport":
-                guard host.ready, args["track"] as? String == track, let play = args["playing"] as? Bool else { return reply(invalid) }
+                guard demo != "live", host.ready, args["track"] as? String == track, let play = args["playing"] as? Bool else { return reply(invalid) }
+                calibrationIDs.removeAll()
                 let now = milliseconds()
                 let boundary = now + (playing ? 450 : 850)
                 let position = (args["position"] as? Double) ?? (offset + (playing ? max(0,boundary-at)/1000 : 0))

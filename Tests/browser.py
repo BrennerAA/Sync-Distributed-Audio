@@ -30,7 +30,7 @@ try:
               }
               const connect = AudioNode.prototype.connect
               AudioNode.prototype.connect = function(target,...args) {
-                if (target === this.context.destination) {
+                if (target === this.context.destination && this instanceof GainNode) {
                   const probe = this.context.createAnalyser()
                   connect.call(this,probe)
                   window.signal = () => {
@@ -61,6 +61,112 @@ try:
         main.click('#close')
         expect(main.locator('.ready')).to_have_count(2)
         assert not guest.is_visible('#play')
+        main.click('#library')
+        main.get_by_text('5.1 speaker check').first.click()
+        expect(guest.locator('#title')).to_have_text('5.1 speaker check')
+        expect(main.locator('.ready')).to_have_count(2)
+        guest.click('#settings')
+        expect(guest.locator('#content')).to_contain_text('Discrete 5.1')
+        guest.click('#close')
+        print('Six-channel WAV decoded by host and guest.')
+        main.route('https://open.spotify.com/**', lambda route: route.fulfill(body='test'))
+        main.route('https://embed.music.apple.com/**', lambda route: route.fulfill(body='test'))
+        main.click('#library')
+        main.click('#services')
+        for link, expected in [('open.spotify.com/track/abc','open.spotify.com/embed/track/abc'),
+                               ('music.apple.com/us/album/song/123?i=45','embed.music.apple.com/us/album/song/123?i=45')]:
+            main.fill('#providerLink','https://'+link)
+            main.click('#openProvider')
+            expect(main.locator('#provider')).to_have_attribute('src','https://'+expected)
+            assert guest.locator('iframe').count()==0
+        main.click('#close')
+        # Create a short synthetic movie with an audible soundtrack in Chrome.
+        main.evaluate("""async () => {
+          const canvas=document.createElement('canvas')
+          const draw=canvas.getContext('2d')
+          const stream=canvas.captureStream(25)
+          const ctx=new AudioContext()
+          const tone=ctx.createOscillator(), out=ctx.createMediaStreamDestination()
+          tone.connect(out)
+          tone.start()
+          stream.addTrack(out.stream.getAudioTracks()[0])
+          const recorder=new MediaRecorder(stream,{mimeType:'video/webm'})
+          const chunks=[]
+          recorder.ondataavailable=e=>chunks.push(e.data)
+          recorder.start()
+          const timer=setInterval(()=>draw.fillRect(0,0,Math.random()*300,100),40)
+          await new Promise(r=>setTimeout(r,4500))
+          clearInterval(timer)
+          await new Promise(r=>{recorder.onstop=r;recorder.stop()})
+          await ctx.close()
+          window.clip=new File(chunks,'sample.webm',{type:'video/webm'})
+        }""")
+        main.click('#library')
+        main.evaluate("""()=>{const dt=new DataTransfer();dt.items.add(window.clip)
+          const input=document.querySelector('#movieFile')
+          input.files=dt.files;input.dispatchEvent(new Event('change'))}""")
+        main.click('#moviePlay')
+        expect(guest.locator('#title')).to_have_text('sample.webm')
+        verify_signal(guest)
+        main.wait_for_timeout(650)
+        assert main.locator('#movie').evaluate('v=>v.currentTime > 0.1')
+        main.click('#moviePlay')
+        main.wait_for_timeout(1300)
+        verify_signal(guest,False)
+        main.click('#stopLive')
+        expect(main.locator('.ready')).to_have_count(2)
+        print('Provider URLs, movie video, streamed audio and pause passed.')
+        main.evaluate("""()=>{
+          navigator.mediaDevices.getDisplayMedia=async()=>{
+            const ctx=new AudioContext()
+            const out=ctx.createMediaStreamDestination()
+            const tone=ctx.createOscillator()
+            tone.connect(out)
+            tone.start()
+            window.testCapture=out.stream
+            return out.stream
+          }
+        }""")
+        main.click('#library')
+        main.click('#shareTab')
+        expect(guest.locator('#title')).to_have_text('Live audio')
+        verify_signal(guest)
+        main.click('#stopLive')
+        expect(main.locator('.ready')).to_have_count(2)
+        assert main.evaluate("window.testCapture.getTracks().every(t=>t.readyState==='ended')")
+        print('Simulated tab capture and shutdown passed.')
+        # Simulate a common microphone hearing the guest 60 ms later in both rounds.
+        main.evaluate("""()=>{
+          const original=window.fetch
+          window.fetch=async(...args)=>{
+            const res=await original(...args)
+            if (args[1]?.body?.includes?.('"action":"calibrate"')) {
+              window.calStart=performance.now()+1250
+            }
+            return res
+          }
+          navigator.mediaDevices.getUserMedia=async()=>{
+            const ctx=new AudioContext()
+            window.fakeMic=ctx.createMediaStreamDestination().stream
+            return window.fakeMic
+          }
+          AnalyserNode.prototype.getFloatFrequencyData=function(arr) {
+            const t=performance.now()-window.calStart
+            const beep=[20,780,1420,2180].some(at=>t>=at && t<at+80)
+            arr.fill(beep?-20:-90)
+          }
+        }""")
+        main.click('#settings')
+        main.click('#calibrate')
+        expect(main.locator('#calibrate')).to_be_enabled(timeout=9000)
+        guest.click('#settings')
+        assert -85<=int(guest.input_value('#shift'))<=-35,main.locator('#toast').text_content()
+        assert main.evaluate("window.fakeMic.getTracks()[0].readyState==='ended'")
+        guest.click('#zero')
+        guest.click('#close')
+        main.click('#close')
+        print('Simulated microphone timing correction and release passed.')
+
         main.click('#play')
         expect(guest.locator('#elapsed')).to_have_text('0:02')
         guest.screenshot(path='.build/guest.png',full_page=True)
@@ -98,7 +204,7 @@ try:
         main.locator('#seek').evaluate('el=>{el.value=18;el.dispatchEvent(new Event("change"))}')
         expect(guest.locator('#elapsed')).to_have_text('0:18')
         main.click('#library')
-        main.locator('.song').last.click()
+        main.locator('.song',has_text='Timing check').click()
         expect(guest.locator('#title')).to_have_text('Timing check')
         expect(main.locator('.ready')).to_have_count(2)
         main.click('#library')

@@ -78,7 +78,7 @@ final class LocalHTTP {
                     "HTTP/1.1 \(response.status) \(response.status == 200 ? "OK" : "Error")",
                     "Content-Length: \(response.bytes.count)", "Content-Type: \(response.type)",
                     "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer",
-                    "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "Content-Security-Policy: default-src 'self'; frame-src https://open.spotify.com https://embed.music.apple.com; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                     "Cache-Control: no-store", "Connection: close", "", ""
                 ].joined(separator:"\r\n")
                 connection.batch {
@@ -114,13 +114,13 @@ final class LocalHTTP {
             } else { loopback = false }
             let local = loopback && headers["x-sync"] == self.party.secret
             guard let length = Int(headers["content-length"] ?? "0"), length >= 0,
-                  length <= (local && path == "/upload" ? 25*1024*1024 : 16384),
+                  length <= (local && path == "/upload" ? 25*1024*1024 : (local && path == "/packet" ? 16400 : 16384)),
                   headers["transfer-encoding"] == nil else { return respond(.error(413,"File too large.")) }
             if buffer.count - split.upperBound < length {
                 if finished { return respond(bad) }
                 return self.receive(connection,input)
             }
-            guard (first[0] == "POST") == (path == "/upload" || path == "/api") else { return respond(bad) }
+            guard (first[0] == "POST") == (path == "/upload" || path == "/api" || path == "/packet") else { return respond(bad) }
             let request = Request(path:path, headers:headers, body:Data(buffer[split.upperBound...].prefix(length)), local:local)
             self.party.handle(request, reply:respond)
         }
